@@ -95,21 +95,42 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
         import { getDatabase, ref, get, set, update, onValue } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-database.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
 
         // ★ [필수] 본인의 Firebase 인증 설정 객체를 덮어쓰세요 ★
         const firebaseConfig = {
-    apiKey: "AIzaSyC_R6-EMFx9H_L4Pp0lJWUj5rzZ_ZtCg0g",
-    authDomain: "streams-game-8b9ef.firebaseapp.com",
-    databaseURL: "https://streams-game-8b9ef-default-rtdb.firebaseio.com",
-    projectId: "streams-game-8b9ef",
-    storageBucket: "streams-game-8b9ef.firebasestorage.app",
-    messagingSenderId: "688248392489",
-    appId: "1:688248392489:web:c6576aaab9ae71b1c74538",
-    measurementId: "G-QC5ZWVRRL3"
+            apiKey: "AIzaSyC_R6-EMFx9H_L4Pp0lJWUj5rzZ_ZtCg0g",
+            authDomain: "streams-game-8b9ef.firebaseapp.com",
+            databaseURL: "https://streams-game-8b9ef-default-rtdb.firebaseio.com",
+            projectId: "streams-game-8b9ef",
+            storageBucket: "streams-game-8b9ef.firebasestorage.app",
+            messagingSenderId: "688248392489",
+            appId: "1:688248392489:web:c6576aaab9ae71b1c74538",
+            measurementId: "G-QC5ZWVRRL3"
         };
 
         const app = initializeApp(firebaseConfig);
         const db = getDatabase(app);
+        const auth = getAuth(app);
+
+        // 익명 로그인 보장 함수
+        let authPromise = null;
+        async function ensureAuth() {
+            if (auth.currentUser) return auth.currentUser;
+            if (!authPromise) {
+                authPromise = signInAnonymously(auth).catch((error) => {
+                    authPromise = null;
+                    throw error;
+                });
+            }
+            const credential = await authPromise;
+            return credential.user;
+        }
+
+        // 페이지 접속 시 백그라운드에서 익명 로그인 미리 진행
+        ensureAuth().catch((error) => {
+            console.error("초기 익명 로그인 실패:", error);
+        });
 
         const loginSection = document.getElementById('login-section');
         const gameSection = document.getElementById('game-section');
@@ -178,48 +199,55 @@
                 return;
             }
 
-            const snapshot = await get(ref(db, `rooms/${pin}`));
-            if (!snapshot.exists()) {
-                alert("존재하지 않는 방 번호입니다.");
-                return;
-            }
+            try {
+                // 방 입장 전에 익명 로그인 완료 대기
+                await ensureAuth();
 
-            roomPin = pin;
-            playerName = name;
-
-            await set(ref(db, `rooms/${roomPin}/players/${playerName}`), {
-                name: playerName, score: 0, board: boardData
-            });
-
-            document.getElementById('display-name').textContent = playerName;
-            loginSection.classList.add('hidden');
-            gameSection.classList.remove('hidden');
-            gameSection.classList.add('flex');
-
-            onValue(ref(db, `rooms/${roomPin}/drawnNumbers`), (data) => {
-                const numbers = data.val();
-                
-                if (!numbers) {
-                    resetLocalGame();
+                const snapshot = await get(ref(db, `rooms/${pin}`));
+                if (!snapshot.exists()) {
+                    alert("존재하지 않는 방 번호입니다.");
                     return;
                 }
 
-                if (numbers && numbers.length > drawnCount) {
-                    drawnCount = numbers.length;
-                    const latestNumber = numbers[numbers.length - 1];
-                    currentNumberToPlace = latestNumber;
+                roomPin = pin;
+                playerName = name;
+
+                await set(ref(db, `rooms/${roomPin}/players/${playerName}`), {
+                    name: playerName, score: 0, board: boardData
+                });
+
+                document.getElementById('display-name').textContent = playerName;
+                loginSection.classList.add('hidden');
+                gameSection.classList.remove('hidden');
+                gameSection.classList.add('flex');
+
+                onValue(ref(db, `rooms/${roomPin}/drawnNumbers`), (data) => {
+                    const numbers = data.val();
                     
-                    currentNumberEl.textContent = latestNumber;
-                    
-                    // ★ 뽑힌 숫자를 더 크고 정가운데 배치되도록 수정 (text-7xl 및 leading-none)
-                    currentNumberEl.className = latestNumber === '★' 
-                        ? 'text-7xl font-bold text-yellow-500 drop-shadow-md leading-none pt-3' 
-                        : 'text-7xl font-bold text-indigo-900 leading-none pt-3';
-                    
-                    instructionText.textContent = "아래 빈칸 중 하나를 눌러 숫자를 배치하세요!";
-                    instructionText.className = "text-blue-600 font-bold text-sm h-5 animate-pulse";
-                }
-            });
+                    if (!numbers) {
+                        resetLocalGame();
+                        return;
+                    }
+
+                    if (numbers && numbers.length > drawnCount) {
+                        drawnCount = numbers.length;
+                        const latestNumber = numbers[numbers.length - 1];
+                        currentNumberToPlace = latestNumber;
+                        
+                        currentNumberEl.textContent = latestNumber;
+                        
+                        // ★ 뽑힌 숫자를 더 크고 정가운데 배치되도록 수정 (text-7xl 및 leading-none)
+                        currentNumberEl.className = latestNumber === '★' 
+                            ? 'text-7xl font-bold text-yellow-500 drop-shadow-md leading-none pt-3' 
+                            : 'text-7xl font-bold text-indigo-900 leading-none pt-3';
+                        
+                        instructionText.textContent = "아래 빈칸 중 하나를 눌러 숫자를 배치하세요!";
+                        instructionText.className = "text-blue-600 font-bold text-sm h-5 animate-pulse";
+                    }
+                });
+            } catch (error) {
+                alert("🚨 접속 실패!\n에러 내용: " + error.message);
+            }
         });
 
         function resetLocalGame() {
