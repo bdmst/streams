@@ -134,21 +134,42 @@
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-app.js";
         import { getDatabase, ref, set, update, onValue, get } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-database.js";
+        import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.8.1/firebase-auth.js";
 
         // ★ [필수] 본인의 Firebase 인증키 객체로 교체하세요 ★
         const firebaseConfig = {
-    apiKey: "AIzaSyC_R6-EMFx9H_L4Pp0lJWUj5rzZ_ZtCg0g",
-    authDomain: "streams-game-8b9ef.firebaseapp.com",
-    databaseURL: "https://streams-game-8b9ef-default-rtdb.firebaseio.com",
-    projectId: "streams-game-8b9ef",
-    storageBucket: "streams-game-8b9ef.firebasestorage.app",
-    messagingSenderId: "688248392489",
-    appId: "1:688248392489:web:c6576aaab9ae71b1c74538",
-    measurementId: "G-QC5ZWVRRL3"
+            apiKey: "AIzaSyC_R6-EMFx9H_L4Pp0lJWUj5rzZ_ZtCg0g",
+            authDomain: "streams-game-8b9ef.firebaseapp.com",
+            databaseURL: "https://streams-game-8b9ef-default-rtdb.firebaseio.com",
+            projectId: "streams-game-8b9ef",
+            storageBucket: "streams-game-8b9ef.firebasestorage.app",
+            messagingSenderId: "688248392489",
+            appId: "1:688248392489:web:c6576aaab9ae71b1c74538",
+            measurementId: "G-QC5ZWVRRL3"
         };
 
         const app = initializeApp(firebaseConfig);
         const db = getDatabase(app);
+        const auth = getAuth(app);
+
+        // 익명 로그인 보장 함수
+        let authPromise = null;
+        async function ensureAuth() {
+            if (auth.currentUser) return auth.currentUser;
+            if (!authPromise) {
+                authPromise = signInAnonymously(auth).catch((error) => {
+                    authPromise = null;
+                    throw error;
+                });
+            }
+            const credential = await authPromise;
+            return credential.user;
+        }
+
+        // 페이지 접속 시 백그라운드에서 익명 로그인 미리 진행
+        ensureAuth().catch((error) => {
+            console.error("초기 익명 로그인 실패:", error);
+        });
 
         const baseTiles = [
             ...Array.from({length: 10}, (_, i) => i + 1),
@@ -259,34 +280,41 @@
         }
 
         btnCreateRoom.addEventListener('click', async () => {
-            currentPin = Math.floor(1000 + Math.random() * 9000).toString();
-            availableTiles = [...baseTiles];
-            shuffle(availableTiles);
-            drawCount = 0;
+            try {
+                // 방 생성 전에 익명 로그인 완료 대기
+                await ensureAuth();
 
-            await set(ref(db, 'rooms/' + currentPin), {
-                status: 'waiting',
-                drawnNumbers: [],
-                players: {} 
-            });
+                currentPin = Math.floor(1000 + Math.random() * 9000).toString();
+                availableTiles = [...baseTiles];
+                shuffle(availableTiles);
+                drawCount = 0;
 
-            setupSection.classList.add('hidden');
-            gameSection.classList.remove('hidden');
-            gameSection.classList.add('flex');
-            roomPinEl.textContent = currentPin;
-            modalPinDisplay.textContent = currentPin;
+                await set(ref(db, 'rooms/' + currentPin), {
+                    status: 'waiting',
+                    drawnNumbers: [],
+                    players: {} 
+                });
 
-            // 학생 페이지 주소 자동 계산 및 QR 생성
-            generateQRCode();
+                setupSection.classList.add('hidden');
+                gameSection.classList.remove('hidden');
+                gameSection.classList.add('flex');
+                roomPinEl.textContent = currentPin;
+                modalPinDisplay.textContent = currentPin;
 
-            onValue(ref(db, `rooms/${currentPin}/players`), (snapshot) => {
-                if (!snapshot.exists()) {
-                    latestPlayersData = {};
-                } else {
-                    latestPlayersData = snapshot.val();
-                }
-                renderPlayers();
-            });
+                // 학생 페이지 주소 자동 계산 및 QR 생성
+                generateQRCode();
+
+                onValue(ref(db, `rooms/${currentPin}/players`), (snapshot) => {
+                    if (!snapshot.exists()) {
+                        latestPlayersData = {};
+                    } else {
+                        latestPlayersData = snapshot.val();
+                    }
+                    renderPlayers();
+                });
+            } catch (error) {
+                alert("🚨 방 생성 실패!\n에러 내용: " + error.message);
+            }
         });
 
         // 💡 QR 코드 생성 함수
